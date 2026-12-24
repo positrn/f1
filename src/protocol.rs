@@ -130,7 +130,7 @@ pub enum ClientMessage {
     },
     RunCode {
         code: String,
-    },
+        },
     SubmitCode {
         code: String,
     },
@@ -153,7 +153,7 @@ pub enum ServerMessage {
         reconnected: bool,
         server_now_ms: u64,
         draft_code: Option<String>,
-    },
+        },
     Pong {
         seq: u64,
         client_ts_ms: f64,
@@ -175,6 +175,7 @@ pub enum ServerMessage {
         evaluating: bool,
         new_host_id: Option<Uuid>,
     },
+
     PlayerRemoved {
         version: u64,
         player_id: Uuid,
@@ -221,7 +222,7 @@ pub enum ServerMessage {
         winner_name: Option<String>,
         reason: String,
         winning_code: Option<String>,
-    },
+        },
     Chat {
         from: String,
         text: String,
