@@ -1,0 +1,816 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Code Duel</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 1.5rem auto; padding: 0 1rem; color: #111; }
+    section { border: 1px solid #ccc; padding: 0.75rem; margin-bottom: 0.75rem; }
+    h1, h2, h3 { margin: 0 0 0.5rem; }
+    h1 { font-size: 1.25rem; }
+    h2, h3 { font-size: 1rem; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    input, select, button, textarea { font: inherit; padding: 0.35rem 0.5rem; }
+    textarea { width: 100%; min-height: 160px; box-sizing: border-box; font-family: ui-monospace, monospace; margin: 0.5rem 0; }
+    pre { background: #f5f5f5; padding: 0.5rem; overflow-x: auto; margin: 0.4rem 0 0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.4rem; }
+    th, td { text-align: left; padding: 0.25rem 0.4rem; border-bottom: 1px solid #e5e5e5; }
+    #log { max-height: 150px; overflow-y: auto; border: 1px solid #e5e5e5; padding: 0.4rem; margin-bottom: 0.4rem; font-size: 0.9rem; }
+    #countdown { font-size: 1.25rem; font-weight: bold; margin-top: 0.4rem; }
+    .hidden { display: none; }
+    .small { font-size: 0.85rem; color: #555; }
+    .err { color: #b91c1c; font-size: 0.9rem; margin-top: 0.35rem; }
+  </style>
+</head>
+<body>
+  <div class="row" style="justify-content: space-between; margin-bottom: 0.75rem;">
+    <h1>Code Duel</h1>
+    <span id="statusLine" class="small">Connecting…</span>
+  </div>
+
+  <!-- Lobby View -->
+  <div id="lobby">
+    <section>
+      <div class="row">
+        <label>Name <input id="nameInput" placeholder="Alice" maxlength="24" /></label>
+        <label><input id="spectateCheck" type="checkbox" /> Spectate</label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Make Room</h2>
+      <div class="row">
+        <select id="challengeSelect"></select>
+        <select id="durationSelect">
+          <option value="60">60s</option>
+          <option value="180" selected>180s</option>
+          <option value="300">300s</option>
+        </select>
+        <button id="createBtn">Create</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Join Room</h2>
+      <div class="row">
+        <input id="codeInput" placeholder="Room code" maxlength="6" />
+        <button id="joinBtn">Join</button>
+      </div>
+      <div id="lobbyErr" class="err"></div>
+    </section>
+
+    <section>
+      <h2>Rooms</h2>
+      <table>
+        <thead>
+          <tr><th>Code</th><th>Challenge</th><th>Players</th><th>Time</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody id="roomsBody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <!-- Room View -->
+  <div id="room" class="hidden">
+    <section>
+      <div class="row" style="justify-content: space-between;">
+        <div class="row">
+          <strong id="roomTitle">Room</strong>
+          <span id="roomStatus" class="small">waiting</span>
+          <span id="timerText" class="small hidden"></span>
+          <span id="pingText" class="small">— ms</span>
+          <span id="winnerText" class="small hidden"></span>
+        </div>
+        <div class="row">
+          <button id="readyBtn" class="hidden">Ready</button>
+          <button id="specBtn" class="hidden">Spectate</button>
+          <button id="startBtn" class="hidden">Start</button>
+          <button id="cancelBtn" class="hidden">Cancel</button>
+          <button id="nextBtn" class="hidden">Next</button>
+          <button id="leaveBtn">Leave</button>
+        </div>
+      </div>
+      <div id="challengeMeta" class="small" style="margin-top: 0.3rem;"></div>
+      <div id="countdown" class="hidden"></div>
+    </section>
+
+    <section>
+      <h3>Players</h3>
+      <table>
+        <thead>
+          <tr><th>Name</th><th>State</th><th>Chars / CPM</th><th>Score</th></tr>
+        </thead>
+        <tbody id="playersBody"></tbody>
+      </table>
+    </section>
+
+    <section id="editorSection" class="hidden">
+      <div class="row" style="justify-content: space-between;">
+        <h3 id="chTitle" style="margin: 0;"></h3>
+        <span id="draftInfo" class="small"></span>
+      </div>
+      <p id="chDesc" style="margin: 0.35rem 0 0.2rem;"></p>
+      <p id="chExample" class="small" style="margin: 0;"></p>
+      <textarea id="editor" spellcheck="false" placeholder="Write code here..."></textarea>
+      <div class="row">
+        <button id="runBtn">Test</button>
+        <button id="submitBtn">Submit</button>
+        <span class="small">Stub judge: include <code>// PASS</code> to pass.</span>
+      </div>
+      <div id="runOut" class="small" style="margin-top: 0.35rem;"></div>
+    </section>
+
+    <section id="revealSection" class="hidden">
+      <h3 id="revealTitle">Winning Code</h3>
+      <pre id="revealCode"></pre>
+    </section>
+
+    <section>
+      <h3>Chat</h3>
+      <div id="log"></div>
+      <div class="row">
+        <input id="chatInput" placeholder="Message..." style="flex: 1;" maxlength="300" />
+        <button id="chatBtn">Send</button>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    let lobbyEs = null;
+    let ws = null;
+    let myId = null;
+    let activeCode = null;
+    let joiningAsSpec = false;
+    let roomState = null;
+    let roomVersion = 0;
+    const playersById = new Map();
+    const idBySlot = new Map();
+    const rowEls = new Map();
+
+    let intentionalLeave = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer = null;
+
+    // NTP-style min-RTT clock sync
+    let rttSamples = [];
+    let lastRtt = null;
+    let jitterMs = 0;
+    let serverOffsetMs = 0;
+    let pingSeq = 0;
+    let pingTimer = null;
+    let rafId = null;
+
+    // Typing telemetry & draft save
+    let progressSeq = 0;
+    let lastProgressAt = 0;
+    let idleTimer = null;
+    let history = [];
+    let draftDirty = false;
+    let draftTimer = null;
+
+    const tokKey = (c) => `cd_tok_${c}`;
+    const draftKey = (c) => `cd_draft_${c}`;
+    const roundKey = (c) => `cd_round_${c}`;
+
+    function openLobbySse() {
+      if (lobbyEs) return;
+      lobbyEs = new EventSource("/api/lobby/events");
+      lobbyEs.addEventListener("snapshot", (ev) => {
+        const snap = JSON.parse(ev.data);
+        const m = snap.metrics;
+        $("statusLine").textContent =
+          `Live · ${m.active_rooms} rooms · ${m.active_connections} online`;
+        renderRooms(snap.rooms);
+      });
+      lobbyEs.onerror = () => {
+        $("statusLine").textContent = "Reconnecting lobby…";
+      };
+    }
+
+    function closeLobbySse() {
+      if (lobbyEs) {
+        lobbyEs.close();
+        lobbyEs = null;
+      }
+    }
+
+    async function loadChallenges() {
+      const res = await fetch("/api/challenges");
+      const list = await res.json();
+      const sel = $("challengeSelect");
+      sel.replaceChildren();
+      for (const c of list) {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = c.title;
+        sel.appendChild(opt);
+      }
+    }
+
+    function renderRooms(list) {
+      const body = $("roomsBody");
+      body.replaceChildren();
+      if (!list.length) {
+        const tr = document.createElement("tr");
+        const td = document.createElement("td");
+        td.colSpan = 6;
+        td.className = "small";
+        td.textContent = "No rooms yet.";
+        tr.appendChild(td);
+        body.appendChild(tr);
+        return;
+      }
+      for (const r of list) {
+        const tr = document.createElement("tr");
+        const specNote = r.spectator_count ? ` (+${r.spectator_count})` : "";
+        for (const text of [
+          r.code,
+          r.challenge_title,
+          `${r.player_count}/${r.max_players}${specNote}`,
+          `${r.round_duration_secs}s`,
+          r.status,
+        ]) {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        const tdAct = document.createElement("td");
+        const btn = document.createElement("button");
+        btn.textContent = $("spectateCheck").checked ? "Watch" : "Join";
+        btn.disabled = !$("spectateCheck").checked && r.player_count >= r.max_players;
+        btn.onclick = () => joinRoom(r.code, $("spectateCheck").checked);
+        tdAct.appendChild(btn);
+        tr.appendChild(tdAct);
+        body.appendChild(tr);
+      }
+    }
+
+    async function createRoom() {
+      $("lobbyErr").textContent = "";
+      const res = await fetch("/api/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          challenge_id: $("challengeSelect").value,
+          round_duration_secs: Number($("durationSelect").value),
+        }),
+      });
+      if (!res.ok) {
+        $("lobbyErr").textContent = "Could not create room.";
+        return;
+      }
+      const data = await res.json();
+      joinRoom(data.room_code, false);
+    }
+
+    function joinRoom(code, spectate) {
+      $("lobbyErr").textContent = "";
+      const trimmed = code.trim().toUpperCase();
+      if (!trimmed) {
+        $("lobbyErr").textContent = "Enter a room code.";
+        return;
+      }
+
+      intentionalLeave = false;
+      activeCode = trimmed;
+      joiningAsSpec = Boolean(spectate);
+      clearTimeout(reconnectTimer);
+
+      const name = $("nameInput").value.trim() || "Player";
+      const token = sessionStorage.getItem(tokKey(trimmed));
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      let url = `${proto}//${location.host}/ws?room=${encodeURIComponent(trimmed)}&name=${encodeURIComponent(name)}`;
+      if (joiningAsSpec) url += "&spectate=true";
+      if (token) url += `&token=${encodeURIComponent(token)}`;
+
+      ws = new WebSocket(url);
+
+      ws.onopen = () => {
+        reconnectAttempt = 0;
+        closeLobbySse();
+        $("lobby").classList.add("hidden");
+        $("room").classList.remove("hidden");
+        $("statusLine").textContent = `Room ${trimmed}`;
+        addLog(`Connected to ${trimmed}.`);
+        startLoops();
+        sendPing();
+      };
+
+      ws.onmessage = (ev) => handleMsg(JSON.parse(ev.data));
+
+      ws.onerror = () => {
+        if ($("room").classList.contains("hidden")) {
+          $("lobbyErr").textContent = `Could not join "${trimmed}" (missing or full).`;
+        }
+      };
+
+      ws.onclose = () => {
+        stopLoops();
+        ws = null;
+        if (!intentionalLeave && activeCode) {
+          const base = Math.min(8000, 450 * Math.pow(2, reconnectAttempt));
+          const delay = base * (0.8 + Math.random() * 0.4);
+          reconnectAttempt++;
+          addLog(`Disconnected — retrying in ${(delay / 1000).toFixed(1)}s…`);
+          reconnectTimer = setTimeout(() => joinRoom(activeCode, joiningAsSpec), delay);
+        }
+      };
+    }
+
+    function startLoops() {
+      stopLoops();
+      pingTimer = setInterval(sendPing, 3000);
+      draftTimer = setInterval(flushDraft, 2000);
+      const tick = () => {
+        updateClockUI();
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
+    function stopLoops() {
+      clearInterval(pingTimer);
+      clearInterval(draftTimer);
+      clearTimeout(idleTimer);
+      cancelAnimationFrame(rafId);
+      pingTimer = draftTimer = idleTimer = rafId = null;
+    }
+
+    function sendPing() {
+      pingSeq++;
+      send({ type: "ping", seq: pingSeq, client_ts_ms: performance.now() });
+    }
+
+    function updateClockSync(rtt, serverTsMs) {
+      if (lastRtt !== null) {
+        jitterMs = Math.round(jitterMs * 0.7 + Math.abs(rtt - lastRtt) * 0.3);
+      }
+      lastRtt = rtt;
+      const offset = serverTsMs + rtt / 2 - Date.now();
+      rttSamples.push({ rtt, offset });
+      if (rttSamples.length > 6) rttSamples.shift();
+      const best = rttSamples.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+      serverOffsetMs = best.offset;
+      $("pingText").textContent = `${Math.round(rtt)} ms (jitter ${jitterMs} ms)`;
+    }
+
+    function updateClockUI() {
+      if (!roomState) return;
+      const nowServer = Date.now() + serverOffsetMs;
+
+      if (roomState.status === "countdown" && roomState.starts_at_ms) {
+        const rem = roomState.starts_at_ms - nowServer;
+        $("countdown").textContent = rem > 0 ? `Starting in ${Math.ceil(rem / 1000)}…` : "GO!";
+        $("countdown").classList.remove("hidden");
+      } else {
+        $("countdown").classList.add("hidden");
+      }
+
+      if (roomState.status === "in_progress" && roomState.ends_at_ms) {
+        const remSec = Math.max(0, Math.ceil((roomState.ends_at_ms - nowServer) / 1000));
+        const m = Math.floor(remSec / 60);
+        const s = String(remSec % 60).padStart(2, "0");
+        $("timerText").textContent = `${m}:${s}`;
+        $("timerText").classList.remove("hidden");
+      } else {
+        $("timerText").classList.add("hidden");
+      }
+    }
+
+    function checkVersion(ver) {
+      if (ver <= roomVersion) return false;
+      if (ver > roomVersion + 1) {
+        send({ type: "sync_request" });
+        return false;
+      }
+      roomVersion = ver;
+      return true;
+    }
+
+    function handleMsg(msg) {
+      switch (msg.type) {
+        case "welcome":
+          myId = msg.player_id;
+          if (activeCode && msg.reconnect_token) {
+            sessionStorage.setItem(tokKey(activeCode), msg.reconnect_token);
+          }
+          if (msg.reconnected) addLog("Session restored.");
+          if (msg.draft_code && !$("editor").value) {
+            $("editor").value = msg.draft_code;
+            $("draftInfo").textContent = "Draft restored";
+          }
+          break;
+        case "pong":
+          updateClockSync(Math.max(0, performance.now() - msg.client_ts_ms), msg.server_ts_ms);
+          break;
+        case "room_snapshot": {
+          const r = msg.room;
+          roomState = r;
+          roomVersion = r.version;
+          playersById.clear();
+          idBySlot.clear();
+          for (const p of r.players) {
+            playersById.set(p.id, p);
+            idBySlot.set(p.slot, p.id);
+          }
+          if (r.status === "waiting" && activeCode) {
+            sessionStorage.removeItem(draftKey(activeCode));
+            sessionStorage.removeItem(roundKey(activeCode));
+            $("editor").value = "";
+            $("runOut").textContent = "";
+            $("draftInfo").textContent = "";
+          } else if (r.status === "in_progress" && activeCode && r.started_at_ms) {
+            const savedRound = sessionStorage.getItem(roundKey(activeCode));
+            const localDraft = sessionStorage.getItem(draftKey(activeCode));
+            if (savedRound === String(r.started_at_ms) && localDraft) {
+              $("editor").value = localDraft;
+            } else if (!$("editor").value && r.challenge) {
+              $("editor").value = r.challenge.starter_code;
+            }
+          }
+          syncUI();
+          break;
+        }
+        case "player_upsert":
+          if (!checkVersion(msg.version)) return;
+          playersById.set(msg.player.id, msg.player);
+          idBySlot.set(msg.player.slot, msg.player.id);
+          if (msg.player.is_host) setHost(msg.player.id);
+          syncUI();
+          break;
+        case "player_state": {
+          if (!checkVersion(msg.version)) return;
+          const p = playersById.get(idBySlot.get(msg.slot));
+          if (p) {
+            p.connected = msg.connected;
+            p.ready = msg.ready;
+            p.is_spectator = msg.is_spectator;
+            p.evaluating = msg.evaluating;
+            if (p.id === myId) joiningAsSpec = msg.is_spectator;
+          }
+          if (msg.new_host_id) setHost(msg.new_host_id);
+          syncUI();
+          break;
+        }
+        case "player_removed": {
+          if (!checkVersion(msg.version)) return;
+          const p = playersById.get(msg.player_id);
+          if (p) idBySlot.delete(p.slot);
+          playersById.delete(msg.player_id);
+          if (msg.new_host_id) setHost(msg.new_host_id);
+          syncUI();
+          break;
+        }
+        case "progress_batch": {
+          let changed = false;
+          for (const [slot, chars, lines, cpm, typing] of msg.items) {
+            const p = playersById.get(idBySlot.get(slot));
+            if (p) {
+              p.chars = chars;
+              p.lines = lines;
+              p.cpm = cpm;
+              p.typing = typing;
+              updateRow(p);
+              changed = true;
+            }
+          }
+          if (changed) sortRows();
+          break;
+        }
+        case "countdown_started":
+          if (!checkVersion(msg.version)) return;
+          roomState.status = "countdown";
+          roomState.starts_at_ms = msg.starts_at_ms;
+          syncUI();
+          break;
+        case "countdown_cancelled":
+          if (!checkVersion(msg.version)) return;
+          roomState.status = "waiting";
+          roomState.starts_at_ms = null;
+          addLog("Countdown cancelled.");
+          syncUI();
+          break;
+        case "game_started":
+          if (!checkVersion(msg.version)) return;
+          roomState.status = "in_progress";
+          roomState.challenge = msg.challenge;
+          roomState.started_at_ms = msg.started_at_ms;
+          roomState.ends_at_ms = msg.ends_at_ms;
+          roomState.starts_at_ms = null;
+          roomState.winner_name = null;
+          roomState.winning_code = null;
+          if (activeCode) {
+            sessionStorage.setItem(roundKey(activeCode), String(msg.started_at_ms));
+            sessionStorage.removeItem(draftKey(activeCode));
+          }
+          $("editor").value = msg.challenge.starter_code;
+          $("runOut").textContent = "";
+          $("draftInfo").textContent = "";
+          history = [];
+          addLog(`GO! Challenge: ${msg.challenge.title}`);
+          syncUI();
+          break;
+        case "run_result":
+          $("runOut").textContent =
+            `Test (${msg.eval_ms} ms): ${msg.passed}/${msg.total} — ${msg.message}`;
+          break;
+        case "submission_result": {
+          if (!checkVersion(msg.version)) return;
+          const p = playersById.get(msg.player_id);
+          if (p) {
+            p.evaluating = false;
+            p.passed = msg.passed;
+            p.total = msg.total;
+            p.submitted = true;
+            p.typing = false;
+            if (msg.elapsed_ms != null && (msg.won || p.elapsed_ms == null)) {
+              p.elapsed_ms = msg.elapsed_ms;
+            }
+          }
+          const t = msg.elapsed_ms != null ? ` @ ${(msg.elapsed_ms / 1000).toFixed(2)}s` : "";
+          addLog(`${msg.name} (${msg.eval_ms} ms): ${msg.passed}/${msg.total}${t} — ${msg.message}`);
+          syncUI();
+          break;
+        }
+        case "game_finished":
+          if (!checkVersion(msg.version)) return;
+          roomState.status = "finished";
+          roomState.ends_at_ms = null;
+          roomState.winner_name = msg.winner_name;
+          roomState.winning_code = msg.winning_code;
+          addLog(`Done! Winner: ${msg.winner_name || "None"} (${msg.reason})`);
+          syncUI();
+          break;
+        case "chat":
+          addLog(`${msg.from}${msg.is_spectator ? " [spec]" : ""}: ${msg.text}`);
+          break;
+        case "error":
+          addLog(`Error: ${msg.message}`);
+          break;
+      }
+    }
+
+    function setHost(hostId) {
+      for (const p of playersById.values()) p.is_host = p.id === hostId;
+    }
+
+    function sortedPlayers() {
+      return [...playersById.values()].sort((a, b) => {
+        if (a.is_spectator !== b.is_spectator) return a.is_spectator ? 1 : -1;
+        if (b.passed !== a.passed) return b.passed - a.passed;
+        const ae = a.elapsed_ms ?? Number.MAX_SAFE_INTEGER;
+        const be = b.elapsed_ms ?? Number.MAX_SAFE_INTEGER;
+        if (ae !== be) return ae - be;
+        if (b.cpm !== a.cpm) return b.cpm - a.cpm;
+        if (a.is_host !== b.is_host) return b.is_host ? 1 : -1;
+        return a.name.localeCompare(b.name);
+      });
+    }
+
+    function ensureRow(p) {
+      let ref = rowEls.get(p.id);
+      if (ref) return ref;
+      const tr = document.createElement("tr");
+      const name = document.createElement("td");
+      const state = document.createElement("td");
+      const prog = document.createElement("td");
+      const score = document.createElement("td");
+      tr.append(name, state, prog, score);
+      ref = { tr, name, state, prog, score };
+      rowEls.set(p.id, ref);
+      return ref;
+    }
+
+    function updateRow(p) {
+      const ref = ensureRow(p);
+      const tags = [];
+      if (p.is_host) tags.push("host");
+      if (p.is_spectator) tags.push("spec");
+      if (p.id === myId) tags.push("you");
+      ref.name.textContent = p.name + (tags.length ? ` (${tags.join(", ")})` : "");
+
+      if (p.evaluating) ref.state.textContent = "testing…";
+      else if (!p.connected) ref.state.textContent = "reconnecting…";
+      else if (p.typing) ref.state.textContent = "typing…";
+      else if (roomState && roomState.status === "waiting" && p.ready && !p.is_spectator) ref.state.textContent = "ready";
+      else if (p.is_spectator) ref.state.textContent = "watching";
+      else ref.state.textContent = "online";
+
+      ref.prog.textContent = p.is_spectator ? "—" : `${p.chars} ch · ${p.cpm} cpm`;
+      const elTxt = p.elapsed_ms != null ? ` (${(p.elapsed_ms / 1000).toFixed(1)}s)` : "";
+      ref.score.textContent = p.is_spectator ? "—" : `${p.passed}/${p.total}${elTxt}`;
+    }
+
+    function sortRows() {
+      const body = $("playersBody");
+      const list = sortedPlayers();
+      const alive = new Set(list.map((p) => p.id));
+      for (const [id, ref] of rowEls) {
+        if (!alive.has(id)) {
+          ref.tr.remove();
+          rowEls.delete(id);
+        }
+      }
+      list.forEach((p, i) => {
+        const ref = ensureRow(p);
+        if (body.children[i] !== ref.tr) {
+          body.insertBefore(ref.tr, body.children[i] || null);
+        }
+      });
+    }
+
+    function syncUI() {
+      if (!roomState) return;
+      const me = playersById.get(myId);
+      const isHost = Boolean(me && me.is_host);
+      const isSpec = Boolean(me && me.is_spectator);
+
+      $("roomTitle").textContent = `Room ${roomState.code}`;
+      $("roomStatus").textContent = roomState.status;
+      $("challengeMeta").textContent =
+        `${roomState.challenge_title} · ${roomState.round_duration_secs}s · v${roomVersion}`;
+
+      if (roomState.winner_name) {
+        $("winnerText").textContent = `Winner: ${roomState.winner_name}`;
+        $("winnerText").classList.remove("hidden");
+      } else {
+        $("winnerText").classList.add("hidden");
+      }
+
+      $("readyBtn").classList.toggle("hidden", !(!isSpec && roomState.status === "waiting"));
+      if (me) $("readyBtn").textContent = me.ready ? "Unready" : "Ready";
+
+      const canSpec = roomState.status === "waiting" || roomState.status === "finished";
+      $("specBtn").classList.toggle("hidden", !canSpec);
+      $("specBtn").textContent = isSpec ? "Race" : "Spectate";
+
+      $("startBtn").classList.toggle("hidden", !(isHost && roomState.status === "waiting"));
+      $("cancelBtn").classList.toggle("hidden", !(isHost && roomState.status === "countdown"));
+      $("nextBtn").classList.toggle("hidden", !(isHost && roomState.status === "finished"));
+
+      for (const p of playersById.values()) updateRow(p);
+      sortRows();
+
+      if (roomState.challenge) {
+        $("editorSection").classList.remove("hidden");
+        $("chTitle").textContent = roomState.challenge.title;
+        $("chDesc").textContent = roomState.challenge.description;
+        $("chExample").textContent = `Example: ${roomState.challenge.example}`;
+        const canCode = !isSpec && roomState.status === "in_progress";
+        $("editor").disabled = !canCode;
+        $("runBtn").disabled = !canCode;
+        $("submitBtn").disabled = !canCode;
+      } else {
+        $("editorSection").classList.add("hidden");
+      }
+
+      if (roomState.status === "finished" && roomState.winning_code) {
+        $("revealSection").classList.remove("hidden");
+        $("revealTitle").textContent = roomState.winner_name
+          ? `Winning Code — ${roomState.winner_name}`
+          : "Top Code";
+        $("revealCode").textContent = roomState.winning_code;
+      } else {
+        $("revealSection").classList.add("hidden");
+      }
+    }
+
+    function calcCpm(charsNow) {
+      const now = performance.now();
+      history.push({ t: now, chars: charsNow });
+      while (history.length > 1 && history[0].t < now - 5000) history.shift();
+      if (history.length < 2) return 0;
+      const dtMin = Math.max(0.01, (now - history[0].t) / 60000);
+      return Math.min(3000, Math.max(0, Math.round(Math.abs(charsNow - history[0].chars) / dtMin)));
+    }
+
+    function sendProgress(typing) {
+      const code = $("editor").value;
+      const chars = code.length;
+      const lines = code.split("\n").length;
+      const cpm = typing ? calcCpm(chars) : 0;
+      progressSeq++;
+      send({ type: "progress", seq: progressSeq, chars, lines, cpm, typing });
+    }
+
+    function flushDraft() {
+      if (!draftDirty || !roomState || roomState.status !== "in_progress") return;
+      draftDirty = false;
+      send({ type: "save_draft", code: $("editor").value });
+      $("draftInfo").textContent = "Saved";
+    }
+
+    function addLog(line) {
+      const div = document.createElement("div");
+      div.textContent = line;
+      const log = $("log");
+      log.appendChild(div);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function send(payload) {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    }
+
+    $("createBtn").onclick = createRoom;
+    $("joinBtn").onclick = () => joinRoom($("codeInput").value, $("spectateCheck").checked);
+    $("readyBtn").onclick = () => {
+      const me = playersById.get(myId);
+      send({ type: "set_ready", ready: !(me && me.ready) });
+    };
+    $("specBtn").onclick = () => {
+      const me = playersById.get(myId);
+      send({ type: "set_spectator", spectator: !(me && me.is_spectator) });
+    };
+    $("startBtn").onclick = () => send({ type: "start_game" });
+    $("cancelBtn").onclick = () => send({ type: "cancel_countdown" });
+    $("nextBtn").onclick = () => send({ type: "reset_room" });
+    $("runBtn").onclick = () => send({ type: "run_code", code: $("editor").value });
+    $("submitBtn").onclick = () => send({ type: "submit_code", code: $("editor").value });
+
+    $("chatBtn").onclick = () => {
+      const input = $("chatInput");
+      if (input.value.trim()) {
+        send({ type: "chat", text: input.value });
+        input.value = "";
+      }
+    };
+    $("chatInput").onkeydown = (e) => {
+      if (e.key === "Enter") $("chatBtn").click();
+    };
+
+    const editor = $("editor");
+    editor.oninput = () => {
+      if (activeCode && roomState && roomState.status === "in_progress") {
+        sessionStorage.setItem(draftKey(activeCode), editor.value);
+        draftDirty = true;
+        $("draftInfo").textContent = "Unsaved…";
+      }
+      const now = performance.now();
+      if (now - lastProgressAt >= 60) {
+        lastProgressAt = now;
+        sendProgress(true);
+      }
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => sendProgress(false), 900);
+    };
+    editor.onkeydown = (e) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        const s = editor.selectionStart;
+        const end = editor.selectionEnd;
+        editor.value = editor.value.slice(0, s) + "  " + editor.value.slice(end);
+        editor.selectionStart = editor.selectionEnd = s + 2;
+        editor.oninput();
+      } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        if (!$("submitBtn").disabled) $("submitBtn").click();
+      }
+    };
+
+    $("leaveBtn").onclick = () => {
+      intentionalLeave = true;
+      clearTimeout(reconnectTimer);
+      stopLoops();
+      if (activeCode) {
+        sessionStorage.removeItem(tokKey(activeCode));
+        sessionStorage.removeItem(draftKey(activeCode));
+        sessionStorage.removeItem(roundKey(activeCode));
+      }
+      send({ type: "leave_room" });
+      if (ws) ws.close();
+
+      activeCode = null;
+      joiningAsSpec = false;
+      roomState = null;
+      roomVersion = 0;
+      rttSamples = [];
+      lastRtt = null;
+      jitterMs = 0;
+      progressSeq = 0;
+      lastProgressAt = 0;
+      history = [];
+      draftDirty = false;
+      playersById.clear();
+      idBySlot.clear();
+      rowEls.clear();
+      $("playersBody").replaceChildren();
+      $("log").replaceChildren();
+      $("editor").value = "";
+      $("runOut").textContent = "";
+      $("draftInfo").textContent = "";
+      $("room").classList.add("hidden");
+      $("lobby").classList.remove("hidden");
+      openLobbySse();
+    };
+
+    loadChallenges();
+    openLobbySse();
+  </script>
+</body>
+</html>
